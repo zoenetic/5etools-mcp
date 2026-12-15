@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
+import { loadBooks, type Books } from "./books.js";
 
 const exec = promisify(execFile);
 
@@ -70,6 +71,8 @@ export class Store {
   sources = new Map<string, string>(); // id -> full name
   spellClasses = new Map<string, string[]>(); // spell key -> class names
   itemTypes = new Map<string, string>(); // abbreviation|source -> name
+  legendaryGroups = new Map<string, Raw>(); // name|source -> lair actions, regional effects
+  books!: Books;
   loadedAt = new Date();
 
   constructor(public dataDir: string) {}
@@ -147,11 +150,15 @@ export async function loadStore(dataDir: string): Promise<Store> {
     }
   }
 
+  const groups: Raw = await readJson(path.join(dataDir, "bestiary/legendarygroups.json")).catch(() => ({}));
+  for (const g of groups.legendaryGroup ?? []) store.legendaryGroups.set(keyOf(g.name, g.source), g);
+
   for (const t of (await load(path.join(dataDir, "items-base.json"))).itemType ?? []) {
     store.itemTypes.set(`${t.abbreviation}|${t.source}`.toLowerCase(), t.name);
     store.itemTypes.set(String(t.abbreviation).toLowerCase(), t.name);
   }
 
+  store.books = await loadBooks(dataDir);
   store.loadedAt = new Date();
   return store;
 }
@@ -191,7 +198,85 @@ function applyMods(obj: Raw, mods: Raw) {
     for (const mod of Array.isArray(modOrList) ? modOrList : [modOrList]) {
       if (prop === "*") {
         for (const k of Object.keys(obj)) if (!k.startsWith("_")) applyMod(obj, k, mod);
-      } else if (prop !== "_") applyMod(obj, prop, mod);
+      } else if (prop === "_") applyRootMod(obj, mod);
+      else applyMod(obj, prop, mod);
+    }
+  }
+}
+
+/** Magic variants were flattened by `normalize`, so their `inherits.` paths point at the root. */
+function setPath(obj: Raw, path: string, value: unknown) {
+  const keys = path.replace(/^inherits\./, "").split(".");
+  let o = obj;
+  for (const k of keys.slice(0, -1)) o = o[k] ??= {};
+  const last = keys[keys.length - 1];
+  if (value === null) delete o[last];
+  else o[last] = value;
+}
+
+const SKILL_ABILITY: Record<string, string> = {
+  acrobatics: "dex", "animal handling": "wis", arcana: "int", athletics: "str", deception: "cha", history: "int",
+  insight: "wis", intimidation: "cha", investigation: "int", medicine: "wis", nature: "int", perception: "wis",
+  performance: "cha", persuasion: "cha", religion: "int", "sleight of hand": "dex", stealth: "dex", survival: "wis",
+};
+
+export function proficiencyBonus(cr: any): number {
+  const s = String(typeof cr === "object" && cr ? cr.cr : cr ?? "0");
+  const n = s.includes("/") ? 0 : Number(s) || 0;
+  return n < 1 ? 2 : Math.min(9, 2 + Math.floor((n - 1) / 4));
+}
+
+/** Spell lists keyed like a stat block's spellcasting: `will`, `daily: {"1e": []}`, `spells: {"3": {spells: []}}`. */
+function eachSpellList(sc: Raw, shape: Raw, fn: (list: string[], changes: any[], container: Raw, key: string) => void) {
+  for (const [k, v] of Object.entries<any>(shape)) {
+    if (k === "spells") {
+      for (const [lvl, lv] of Object.entries<any>(v)) {
+        sc.spells ??= {};
+        sc.spells[lvl] ??= { spells: [] };
+        fn(sc.spells[lvl].spells, Array.isArray(lv) ? lv : lv.spells ?? [], sc.spells[lvl], "spells");
+      }
+    } else if (Array.isArray(v)) {
+      sc[k] ??= [];
+      fn(sc[k], v, sc, k);
+    } else if (v && typeof v === "object") {
+      for (const [per, list] of Object.entries<any>(v)) {
+        sc[k] ??= {};
+        sc[k][per] ??= [];
+        fn(sc[k][per], list, sc[k], per);
+      }
+    }
+  }
+}
+
+function applyRootMod(obj: Raw, mod: any) {
+  switch (mod?.mode) {
+    case "setProp":
+      return setPath(obj, mod.prop, mod.value);
+    case "addSkills": {
+      obj.skill ??= {};
+      const pb = proficiencyBonus(obj.cr);
+      for (const [skill, level] of Object.entries<number>(mod.skills ?? {})) {
+        const score = obj[SKILL_ABILITY[skill] ?? "int"] ?? 10;
+        const bonus = Math.floor((score - 10) / 2) + pb * level;
+        obj.skill[skill] = bonus >= 0 ? `+${bonus}` : `${bonus}`;
+      }
+      return;
+    }
+    case "addSpells":
+    case "removeSpells":
+    case "replaceSpells": {
+      const sc = obj.spellcasting?.[0];
+      if (!sc) return;
+      const { mode: _m, ...shape } = mod;
+      eachSpellList(sc, shape, (list, changes, container, key) => {
+        if (mod.mode === "addSpells") list.push(...changes);
+        else if (mod.mode === "removeSpells") container[key] = list.filter((x) => !changes.includes(x));
+        else for (const c of changes) {
+          const i = list.indexOf(c.replace);
+          if (i >= 0) list.splice(i, 1, ...(Array.isArray(c.with) ? c.with : [c.with]));
+        }
+      });
+      return;
     }
   }
 }
@@ -199,6 +284,7 @@ function applyMods(obj: Raw, mods: Raw) {
 function applyMod(obj: Raw, prop: string, mod: any) {
   if (mod === "remove") return void delete obj[prop];
   if (!mod?.mode) return;
+  if (mod.mode === "setProp") return setPath(obj, prop, mod.value);
   const items = mod.items === undefined ? [] : Array.isArray(mod.items) ? mod.items : [mod.items];
   const arr: any[] = Array.isArray(obj[prop]) ? obj[prop] : [];
   const findIdx = (target: any) =>
@@ -244,7 +330,6 @@ function applyMod(obj: Raw, prop: string, mod: any) {
       obj[prop] = walk(obj[prop]);
       break;
     }
-    // Other modes (scalarAddProp, addSpells, ...) are rare; the base entry is used unchanged.
   }
 }
 

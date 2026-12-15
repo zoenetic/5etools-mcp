@@ -11,6 +11,10 @@ An MCP server (Streamable HTTP) over a self-hosted copy of [5etools](https://5e.
 | `list_spells` | Filter by class, level, school, source, ritual, concentration |
 | `list_monsters` | Filter by CR range, type, size, environment, source |
 | `list_sources` | Source abbreviations, book names, entry counts |
+| `list_books` | Sourcebooks and adventures, plus the Quick Reference and DM Screen |
+| `book_contents` | Chapters and section headings of one book |
+| `read_book` | Text of a chapter or section, in parts for long chapters |
+| `search_books` | Full-text search across book and adventure text |
 
 When an entry has several printings (PHB 2014 and XPHB 2024, say), `get` returns the newest unless you pass `source`.
 
@@ -42,12 +46,21 @@ For claude.ai, set `MCP_PATH` to a secret path such as `/mcp/<random hex>`: cust
 | `PORT` | `3000` | |
 | `HOST` | `0.0.0.0` | |
 | `MCP_TOKEN` | unset | Bearer token required on `/mcp`. Unset means no auth. |
-| `MCP_PATH` | `/mcp` | Endpoint path; set a secret one for claude.ai |
+| `MCP_PATH` | `/mcp` | Endpoint path |
 | `ALLOWED_HOSTS` | unset | Comma-separated `Host` header allowlist (DNS-rebinding protection) |
 | `REPO_URL` | `https://github.com/5etools-mirror-3/5etools-src.git` | |
 | `REPO_BRANCH` | `main` | |
 | `REPO_DIR` | `./5etools` (`/data/5etools` in Docker) | Where the clone lives |
 | `REFRESH_HOURS` | `24` | `git pull` interval; `0` disables |
 | `SERVE_SITE` | `true` | Serve the 5etools site at `/` |
+| `PAGE_CHARS` | `30000` | Longest single tool result before it is split into parts |
 
 Images live in a separate repo (`5etools-img`) and aren't cloned, so the hosted site shows text without art.
+
+## Tests
+
+```sh
+DATA_DIR=path/to/5etools/data npm test
+```
+
+Renders every entry and every book chapter and fails on leftover markup. Without data, only the unit tests run.

@@ -22,6 +22,11 @@ const ALLOWED_HOSTS = env.ALLOWED_HOSTS?.split(",").map((h) => h.trim()).filter(
 
 await ensureRepo(REPO_DIR, REPO_URL, BRANCH);
 let store: Store = await loadStore(path.join(REPO_DIR, "data"));
+const warmSearch = (s: Store) => {
+  const t = Date.now();
+  s.books.passages().then((p) => console.log(`indexed ${p.length} book passages in ${Date.now() - t} ms`), (err) => console.error("book index failed:", err));
+};
+warmSearch(store);
 console.log(`loaded ${[...store.byCategory.values()].reduce((n, l) => n + l.length, 0)} entries`);
 
 if (REFRESH_HOURS > 0) {
@@ -29,6 +34,7 @@ if (REFRESH_HOURS > 0) {
     try {
       if (await updateRepo(REPO_DIR, BRANCH)) {
         store = await loadStore(path.join(REPO_DIR, "data"));
+        warmSearch(store);
         console.log("data refreshed");
       }
     } catch (err) {

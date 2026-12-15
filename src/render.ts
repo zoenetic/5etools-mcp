@@ -1,4 +1,4 @@
-import type { Entry, Raw, Store } from "./data.js";
+import { keyOf, proficiencyBonus, type Entry, type Raw, type Store } from "./data.js";
 
 // --- {@tag ...} markup --------------------------------------------------------
 
@@ -103,7 +103,7 @@ export function render(e: any): string {
     case "abilityAttackMod":
       return `**${e.name} attack modifier** = your proficiency bonus + your ${abilList(e.attributes)} modifier`;
     case "abilityGeneric":
-      return `${e.name ? `**${e.name}** = ` : ""}${tags(e.text)}${e.attributes ? ` ${abilList(e.attributes)}` : ""}`;
+      return `${e.name ? `**${e.name}** = ` : ""}${tags(e.text ?? e.entry ?? "")}${e.attributes ? ` ${abilList(e.attributes)}` : ""}`;
     case "refClassFeature": return `- ${e.classFeature.split("|")[0]}`;
     case "refSubclassFeature": return `- ${e.subclassFeature.split("|")[0]}`;
     case "refOptionalfeature": return `- ${e.optionalfeature.split("|")[0]}`;
@@ -142,15 +142,15 @@ function spellList(ss: any[]) {
 function spellcasting(sc: Raw): string {
   const out: string[] = [];
   if (sc.headerEntries) out.push(render(sc.headerEntries));
-  if (sc.will) out.push(`At will: ${spellList(sc.will)}`);
+  if (sc.will?.length) out.push(`At will: ${spellList(sc.will)}`);
   for (const k of ["daily", "rest", "restLong", "weekly", "monthly", "yearly"]) {
     const per = { daily: "day", rest: "rest", restLong: "long rest", weekly: "week", monthly: "month", yearly: "year" }[k];
     for (const [n, list] of Object.entries<any>(sc[k] ?? {}))
-      out.push(`${n.replace("e", "")}/${per}${n.endsWith("e") ? " each" : ""}: ${spellList(list)}`);
+      if (list.length) out.push(`${n.replace("e", "")}/${per}${n.endsWith("e") ? " each" : ""}: ${spellList(list)}`);
   }
   for (const [lvl, v] of Object.entries<any>(sc.spells ?? {})) {
     const label = lvl === "0" ? "Cantrips (at will)" : `${ordinal(+lvl)} level${v.slots ? ` (${v.slots} slots)` : ""}`;
-    out.push(`${label}: ${spellList(v.spells ?? [])}`);
+    if (v.spells?.length) out.push(`${label}: ${spellList(v.spells)}`);
   }
   if (sc.footerEntries) out.push(render(sc.footerEntries));
   return named(sc.name, out.join("\n"));
@@ -286,8 +286,7 @@ function dmgList(xs: any[] | undefined, key: string): string {
 function initiative(d: Raw) {
   const i = d.initiative;
   if (typeof i === "number") return signed(String(i));
-  const cr = parseFloat(String(crText(d.cr)).replace(/^1\/(\d+)$/, (_m, n) => String(1 / +n))) || 0;
-  const pb = cr < 1 ? 2 : Math.min(9, 2 + Math.floor((cr - 1) / 4));
+  const pb = proficiencyBonus(d.cr);
   const total = Math.floor(((typeof d.dex === "number" ? d.dex : 10) - 10) / 2) + (i?.proficiency ?? 0) * pb;
   return `${signed(String(total))} (${10 + total})`;
 }
@@ -339,6 +338,18 @@ function monster(store: Store, d: Raw) {
     section("Reactions", [...(d.reaction ?? []), ...scIn("reaction")], d.reactionHeader),
     section("Legendary Actions", d.legendary, d.legendaryHeader ?? (d.legendary ? [`The ${d.isNamedCreature ? d.name : d.name.toLowerCase()} can take ${d.legendaryActions ?? 3} legendary actions.`] : undefined)),
     section("Mythic Actions", d.mythic, d.mythicHeader),
+    legendaryGroup(store, d),
+  );
+}
+
+function legendaryGroup(store: Store, d: Raw) {
+  const ref = d.legendaryGroup;
+  const g = ref && store.legendaryGroups.get(keyOf(ref.name, ref.source));
+  if (!g) return "";
+  return joinParts(
+    section("Lair Actions", g.lairActions),
+    section("Regional Effects", g.regionalEffects),
+    section("Mythic Encounter", g.mythicEncounter),
   );
 }
 
