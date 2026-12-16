@@ -3,7 +3,9 @@ import { existsSync } from "node:fs";
 import { before, describe, test } from "node:test";
 import { renderBookEntry } from "../dist/books.js";
 import { loadStore } from "../dist/data.js";
+import { imagesOf, prepare, safeImagePath } from "../dist/images.js";
 import { renderEntry } from "../dist/render.js";
+import sharp from "sharp";
 import { page } from "../dist/tools.js";
 
 const DATA_DIR = process.env.DATA_DIR ?? "5etools/data";
@@ -68,6 +70,11 @@ describe("5etools data", { skip }, () => {
     assert.deepEqual(bad.slice(0, 20), []);
   });
 
+  test("entries list their token and art", () => {
+    const paths = imagesOf(store.get("monster", "Aboleth", "MM"), store.fluffImages).map((i) => i.path);
+    assert.deepEqual(paths.slice(0, 2), ["bestiary/tokens/MM/Aboleth.webp", "bestiary/MM/Aboleth.webp"]);
+  });
+
   test("book search finds passages", async () => {
     const hits = (await store.books.passages()).filter((p) => p.book.id === "CoS" && p.text.includes("Ireena"));
     assert.ok(hits.length > 10);
@@ -81,4 +88,18 @@ test("page cuts at a paragraph and resumes", () => {
   assert.ok(next > 250 && next <= 500);
   assert.ok(full.slice(0, next).endsWith("x"));
   assert.equal(page(full, next, 10_000), full.slice(next));
+});
+
+test("image paths stay inside the image repo", () => {
+  assert.equal(safeImagePath("img/bestiary/MM/Aboleth.webp"), "bestiary/MM/Aboleth.webp");
+  assert.equal(safeImagePath("../../etc/passwd.png"), undefined);
+  assert.equal(safeImagePath("bestiary/../../x.webp"), undefined);
+  assert.equal(safeImagePath("bestiary/MM/Aboleth.json"), undefined);
+});
+
+test("prepare shrinks to the requested size", async () => {
+  const big = await sharp({ create: { width: 3000, height: 1500, channels: 3, background: "#808080" } }).png().toBuffer();
+  const out = await prepare(big, 512);
+  assert.equal(out.width, 512);
+  assert.equal(out.height, 256);
 });

@@ -110,7 +110,13 @@ export function render(e: any): string {
     case "statblock": case "statblockInline": return `*(See ${e.name ?? e.data?.name ?? "statblock"}.)*`;
     case "spellcasting": return spellcasting(e);
     case "hr": return "---";
-    case "image": case "gallery": case "flowchart": return "";
+    case "image": {
+      const where = e.href?.type === "internal" ? `\`${e.href.path}\`` : e.href?.url ?? "";
+      const label = e.imageType === "map" || e.imageType === "mapPlayer" ? "Map" : "Image";
+      return where ? `*[${label}${e.title ? `: ${tags(e.title)}` : ""} — ${where}]*` : "";
+    }
+    case "gallery": return (e.images ?? []).map(render).filter(Boolean).join("\n");
+    case "flowchart": return "";
     case "link": return tags(e.text ?? e.entry ?? "");
     case "dice": return (e.toRoll ?? []).map((d: Raw) => `${d.number}d${d.faces}${d.modifier ? signed(String(d.modifier)) : ""}`).join(" + ");
     case "bonus": return signed(String(e.value));
