@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { CATEGORIES, type Entry, type Store } from "./data.js";
 import { chapterLabel, contentsMarkdown, findSection, renderBookEntry, type BookMeta } from "./books.js";
+import { imagesOf, prepare, SIZES, type ImageCache } from "./images.js";
 import { crText, monsterType, renderEntry, spellLevelSchool, summary } from "./render.js";
 
 const CATEGORY_NAMES = Object.keys(CATEGORIES) as [string, ...string[]];
@@ -55,7 +56,7 @@ function parseCr(cr: any): number {
   return Number(s);
 }
 
-export function buildServer(getStore: () => Store): McpServer {
+export function buildServer(getStore: () => Store, images: ImageCache): McpServer {
   const server = new McpServer({ name: "5etools", version: "1.0.0" });
 
   server.registerTool(
@@ -103,10 +104,11 @@ export function buildServer(getStore: () => Store): McpServer {
         category: z.enum(CATEGORY_NAMES).optional().describe("Category; searched across all if omitted"),
         source: z.string().optional().describe("Source abbreviation to pick a specific printing"),
         offset: offsetArg,
+        include_image: z.boolean().default(false).describe("Also return the entry's first picture (token or art)"),
       },
       annotations: { readOnlyHint: true },
     },
-    async ({ name, category, source, offset }) => {
+    async ({ name, category, source, offset, include_image }) => {
       const store = getStore();
       const q = name.toLowerCase().trim();
       const cats = category ? [category] : [...store.byCategory.keys()];
@@ -126,7 +128,16 @@ export function buildServer(getStore: () => Store): McpServer {
       if (!picked) return text(`"${name}" exists in: ${matches.map((e) => `${e.source} [${e.category}]`).join(", ")}; not in ${source}.`);
       const others = matches.filter((e) => e !== picked);
       const footer = others.length ? `\n\n---\nOther versions: ${others.map((e) => `${e.source} [${e.category}]`).join(", ")}` : "";
-      return text(page(note + renderEntry(store, picked) + footer, offset));
+      const pics = imagesOf(picked, store.fluffImages);
+      const picList = pics.length
+        ? `\n\n---\nImages (use \`get_image\`): ${pics.map((i) => `${i.kind}${i.title ? ` "${i.title}"` : ""} \`${i.path}\``).join("; ")}`
+        : "";
+      const result = text(page(note + renderEntry(store, picked) + footer + picList, offset));
+      if (include_image && pics.length && offset === 0) {
+        const img = await imageContent(pics[0].path, "medium");
+        if (typeof img !== "string") return { content: [...result.content, img] };
+      }
+      return result;
     },
   );
 
@@ -221,6 +232,34 @@ export function buildServer(getStore: () => Store): McpServer {
       }
       const rows = [...counts].sort((a, b) => b[1] - a[1]).map(([s, n]) => `- ${s}: ${store.sourceName(s)} (${n})`);
       return text(rows.join("\n"));
+    },
+  );
+
+  const imageContent = async (p: string, size: keyof typeof SIZES) => {
+    const buf = await images.get(p).catch((err) => {
+      console.error(err);
+      return undefined;
+    });
+    if (!buf) return `No image at \`${p}\`.`;
+    const { data, mimeType } = await prepare(buf, SIZES[size]);
+    return { type: "image" as const, data, mimeType };
+  };
+
+  server.registerTool(
+    "get_image",
+    {
+      title: "Get image",
+      description:
+        "An image from 5etools: a monster token, creature or item art, a book illustration or a map. Paths come from `get` (its Images line) and `read_book` ([Image: …] and [Map: …] markers).",
+      inputSchema: {
+        path: z.string().min(1).describe("e.g. bestiary/tokens/MM/Aboleth.webp"),
+        size: z.enum(["small", "medium", "large"]).default("medium").describe("Longest side: 512, 1024 or 1568 px"),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ path, size }) => {
+      const img = await imageContent(path, size);
+      return typeof img === "string" ? text(img) : { content: [img] };
     },
   );
 

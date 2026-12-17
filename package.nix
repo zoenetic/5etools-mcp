@@ -18,7 +18,7 @@ buildNpmPackage {
     ];
   };
   nodejs = nodejs_22;
-  npmDepsHash = "sha256-jT+rzqPP4OIiWkFtWi/D839WneFCvfpL4FdKP83DX1o=";
+  npmDepsHash = "sha256-jaRCbmUB16UXkAu+/c3NFX2zsnTV7ruzRmfQPw9KdxM=";
   nativeBuildInputs = [ makeWrapper ];
   installPhase = ''
     runHook preInstall

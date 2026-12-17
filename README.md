@@ -15,6 +15,7 @@ An MCP server (Streamable HTTP) over a self-hosted copy of [5etools](https://5e.
 | `book_contents` | Chapters and section headings of one book |
 | `read_book` | Text of a chapter or section, in parts for long chapters |
 | `search_books` | Full-text search across book and adventure text |
+| `get_image` | A token, art, book illustration or map, fetched from the 5etools image repo |
 
 When an entry has several printings (PHB 2014 and XPHB 2024, say), `get` returns the newest unless you pass `source`.
 
@@ -53,6 +54,8 @@ For claude.ai, set `MCP_PATH` to a secret path such as `/mcp/<random hex>`: cust
 | `REPO_DIR` | `./5etools` (`/data/5etools` in Docker) | Where the clone lives |
 | `REFRESH_HOURS` | `24` | `git pull` interval; `0` disables |
 | `SERVE_SITE` | `true` | Serve the 5etools site at `/` |
+| `IMG_DIR` | next to `REPO_DIR`, in `img` | Cache of downloaded images |
+| `IMG_BASE` | `https://raw.githubusercontent.com/5etools-mirror-3/5etools-img/main/` | Where images are fetched from |
 | `PAGE_CHARS` | `30000` | Longest single tool result before it is split into parts |
 
 Images live in a separate repo (`5etools-img`) and aren't cloned, so the hosted site shows text without art.

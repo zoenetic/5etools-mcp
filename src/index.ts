@@ -4,6 +4,7 @@ import express from "express";
 import { createMcpExpressApp } from "@modelcontextprotocol/sdk/server/express.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { ensureRepo, loadStore, updateRepo, type Store } from "./data.js";
+import { ImageCache, safeImagePath } from "./images.js";
 import { buildServer } from "./tools.js";
 
 const env = process.env;
@@ -18,6 +19,9 @@ const TOKEN = env.MCP_TOKEN;
 // claude.ai custom connectors can't send a static Authorization header, so a hard-to-guess
 // path (e.g. /mcp/<random>) is the way to keep the endpoint private there.
 const MCP_PATH = env.MCP_PATH ?? "/mcp";
+const IMG_DIR = path.resolve(env.IMG_DIR ?? path.join(path.dirname(REPO_DIR), "img"));
+const IMG_BASE = env.IMG_BASE ?? "https://raw.githubusercontent.com/5etools-mirror-3/5etools-img/main/";
+const images = new ImageCache(IMG_DIR, IMG_BASE);
 const ALLOWED_HOSTS = env.ALLOWED_HOSTS?.split(",").map((h) => h.trim()).filter(Boolean);
 
 await ensureRepo(REPO_DIR, REPO_URL, BRANCH);
@@ -54,7 +58,7 @@ const authorized = (req: express.Request) => {
 
 app.post(MCP_PATH, async (req, res) => {
   if (!authorized(req)) return void res.status(401).json({ error: "unauthorized" });
-  const server = buildServer(() => store);
+  const server = buildServer(() => store, images);
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   res.on("close", () => {
     transport.close();
@@ -78,7 +82,16 @@ app.get("/healthz", (_req, res) => {
   res.json({ ok: true, loadedAt: store.loadedAt });
 });
 
-if (SERVE_SITE) app.use(express.static(REPO_DIR, { index: "index.html", dotfiles: "ignore" }));
+if (SERVE_SITE) {
+  // The site loads pictures from /img; fetch each from the image repo on first request.
+  app.get(/^\/img\/(.+)$/, async (req, res) => {
+    const rel = safeImagePath(decodeURIComponent((req.params as Record<string, string>)[0]));
+    const buf = rel && (await images.get(rel).catch(() => undefined));
+    if (!rel || !buf) return void res.sendStatus(404);
+    res.type(path.extname(rel)).set("Cache-Control", "public, max-age=604800").send(buf);
+  });
+  app.use(express.static(REPO_DIR, { index: "index.html", dotfiles: "ignore" }));
+}
 
 app.listen(PORT, HOST, () => {
   console.log(`MCP on http://${HOST}:${PORT}${MCP_PATH === "/mcp" ? "/mcp" : "/mcp/…"}${SERVE_SITE ? `, site on http://${HOST}:${PORT}/` : ""}`);

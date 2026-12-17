@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { loadBooks, type Books } from "./books.js";
+import { FluffImages } from "./images.js";
 
 const exec = promisify(execFile);
 
@@ -73,6 +74,7 @@ export class Store {
   itemTypes = new Map<string, string>(); // abbreviation|source -> name
   legendaryGroups = new Map<string, Raw>(); // name|source -> lair actions, regional effects
   books!: Books;
+  fluffImages = new FluffImages();
   loadedAt = new Date();
 
   constructor(public dataDir: string) {}
@@ -159,6 +161,7 @@ export async function loadStore(dataDir: string): Promise<Store> {
   }
 
   store.books = await loadBooks(dataDir);
+  store.fluffImages = await FluffImages.load(dataDir);
   store.loadedAt = new Date();
   return store;
 }
